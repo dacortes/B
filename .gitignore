@@ -58,3 +58,7 @@ dkms.conf
 # test file
 *.b
 *.s
+
+
+.gen
+B

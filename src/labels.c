@@ -1,7 +1,7 @@
 #include <labels.h>
 
-int	label_count = 0;
-int	string_count = 0;
+int	label_count;
+int	string_count;
 
 static int	len_num(int num)
 {
@@ -10,8 +10,7 @@ static int	len_num(int num)
 	len = 0;
 	if (num <= 0)
 		len++;
-	while (num)
-	{
+	while (num) {
 		len++;
 		num = num / 10;
 	}
@@ -20,7 +19,7 @@ static int	len_num(int num)
 
 char *new_label(const char *tag)
 {
-	char *label = calloc(sizeof(char), len_num(label_count) + 2);
+	char *label = calloc(len_num(label_count) + 2, sizeof(char));
 
 	if (!label)
 		return NULL;
@@ -30,7 +29,7 @@ char *new_label(const char *tag)
 
 char *new_label_str(const char *tag)
 {
-	char *label = calloc(sizeof(char), len_num(string_count) + 2);
+	char *label = calloc(len_num(string_count) + 2, sizeof(char));
 
 	if (!label)
 		return NULL;

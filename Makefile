@@ -85,12 +85,15 @@ debug: CFLAGS += $(DEBUG_FLAGS)  ## Build the compiler con logs (DEBUG)
 debug: all
 
 createdirs: ## Create source directories
-	mkdir -p $(OBJ_DIR) $(DEP_DIR) $(INC_DIR)
+	mkdir -p $(OBJ_DIR) $(DEP_DIR) $(INC_DIR) $(GEN_DIR)
 	printf "$(INFO) All source directories are ready\n"
 # 	$(foreach dir,$(SUB_DIRS_SRC),mkdir -p $(DIR_SRC)/$(dir);)
 # 	printf "$(INFO) All source subdirectories are ready\n"
 
-$(BIN): createdirs $(OBJS) ## Link object files into final binary
+$(OBJ_DIR) $(DEP_DIR) $(GEN_DIR) $(INC_DIR):
+	@mkdir -p $@
+
+$(BIN): $(OBJS) | $(OBJ_DIR) $(DEP_DIR) $(GEN_DIR) $(INC_DIR) ## Link object files into final binary
 	@printf "$(INFO) Linking $@\n"
 	$(CC) $(CFLAGS) $(OBJS) -o $@ $(LDFLAGS)
 	@printf "$(SUCCESS) Compiler $(BIN) built\n"

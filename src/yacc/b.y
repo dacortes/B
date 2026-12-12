@@ -3,11 +3,13 @@
 #include <buffer.h>
 #include <labels.h>
 #include <errors.h>
-#include <file.h>
+
+#include <string.h>
 
 void yyerror(const char *s);
 int yylex(void);
 int yywrap(void);
+extern FILE *yyin;
 
 #ifdef DEBUG
 #define LOG(fmt, ...) fprintf(stderr, "[LOG] " fmt "\n", ##__VA_ARGS__)
@@ -68,7 +70,6 @@ program:
 		} else {
 			fprintf(stdout, ".intel_syntax noprefix\n");
 			fprintf(stdout, ".text\n");
-			fprintf(stdout, ".global _start\n");
 			flush_output();
 			clear_buffer();
 		}
@@ -80,14 +81,24 @@ extern_def:
 	{
 		LOG("extern_def -> empty");
 	}
-	| extern_def EXTRN IDENTIFIER ';'
+	| extern_def EXTRN extern_list ';'
 	{
-		if (addVariable($3, NULL) == ERROR) {
-			YYERROR;
-		}
+		LOG("extern_def -> extern_def EXTRN extern_list ';'");
+	}
+	;
 
-		LOG("extern_def -> extern_def EXTRN IDENTIFIER ';' (ID: %s)", $3);
-		emit("\textern %s\n", $3);
+extern_list:
+	IDENTIFIER
+	{
+		if (addVariable($1, NULL) == ERROR)
+			YYERROR;
+		emit("\t.extern %s\n", $1);
+	}
+	| extern_list ',' IDENTIFIER
+	{
+		if (addVariable($3, NULL) == ERROR)
+			YYERROR;
+		emit("\t.extern %s\n", $3);
 	}
 	;
 
@@ -102,71 +113,56 @@ function_list:
 	}
 	;
 
-function_def:
-	IDENTIFIER '(' ')'
-	{
-		local_offset = 0;
-		current_function = strdup($1);
-
-		if (strcmp($1, "main") == 0) {
-			emit("_start:\n");
-		} else {
-			emit("%s:\n", $1);
-		}
-		emit("\tpush ebp\n");
-		emit("\tmov ebp, esp\n");
-	} block
-	{
-		LOG("function_def -> IDENTIFIER '(' ')' block (ID: %s)", $1);
-		
-		if (addFuntion($1) == ERROR) {
-			fprintf(stderr, "Error: Function '%s' already defined\n", $1);
-			yyerror("Duplicate function definition");
-			free(current_function);
-			current_function = NULL;
-			clear_buffer();
-			YYERROR;
-		}
-
-		emit("\tmov esp, ebp\n");
-		emit("\tpop ebp\n");
-		
-		if (strcmp($1, "main") == 0) {
-			emit("\tmov eax, 1\n");
-			emit("\tmov ebx, 0\n");
-			emit("\tint 0x80\n");
-		} else {
-			emit("\tret\n");
-		}
-		
-		free(current_function);
-		current_function = NULL;
-	}
-	| IDENTIFIER '(' parameter_list ')'
+func_head:
+	IDENTIFIER '('
 	{
 		local_offset = 0;
 		param_offset = 8;
 		current_function = strdup($1);
+		emit(".globl %s\n", $1);
 		emit("%s:\n", $1);
-		emit("\tpush ebp\n");
-		emit("\tmov ebp, esp\n");
-	} block
+		/* Function descriptor cell points to code entry. */
+		emit("\t.long %s + 4\n", $1);
+		emit("\tenter 0, 0\n");
+	}
+	;
+
+function_def:
+	func_head ')' block
 	{
-		LOG("function_def -> IDENTIFIER '(' parameter_list ')' block (ID: %s)", $1);
-		
-		if (addFuntion($1) == ERROR) {
-			fprintf(stderr, "Error: Function '%s' already defined\n", $1);
+		LOG("function_def -> func_head ')' block");
+
+		if (addFuntion(current_function) == ERROR) {
+			fprintf(stderr, "Error: Function '%s' already defined\n", current_function);
 			yyerror("Duplicate function definition");
 			free(current_function);
 			current_function = NULL;
 			clear_buffer();
 			YYERROR;
 		}
-		
-		emit("\tmov esp, ebp\n");
-		emit("\tpop ebp\n");
+
+		emit("\tleave\n");
 		emit("\tret\n");
-		
+
+		free(current_function);
+		current_function = NULL;
+	}
+	| func_head parameter_list ')' block
+	{
+		LOG("function_def -> func_head parameter_list ')' block");
+
+		if (addFuntion(current_function) == ERROR) {
+			fprintf(stderr, "Error: Function '%s' already defined\n", current_function);
+			yyerror("Duplicate function definition");
+			free(current_function);
+			current_function = NULL;
+			clear_buffer();
+			YYERROR;
+		}
+
+		emit("\tleave\n");
+		emit("\tret\n");
+
 		free(current_function);
 		current_function = NULL;
 	}
@@ -181,15 +177,15 @@ parameter_list:
 		}
 
 		set_variable_offset($1, current_function, param_offset);
-        param_offset += 4;
+		param_offset += 4;
 	}
-	| IDENTIFIER ',' parameter_list
+	| parameter_list ',' IDENTIFIER
 	{
-		LOG("parameter_list -> IDENTIFIER ',' parameter_list (ID: %s)", $1);
-		if (addVariable($1, current_function) == ERROR) {
+		LOG("parameter_list -> parameter_list ',' IDENTIFIER (ID: %s)", $3);
+		if (addVariable($3, current_function) == ERROR) {
 			YYERROR;
 		}
-		set_variable_offset($1, current_function, param_offset);
+		set_variable_offset($3, current_function, param_offset);
 		param_offset += 4;
 	}
 	;
@@ -206,7 +202,7 @@ declaration_list:
 	{
 		LOG("declaration_list -> empty");
 	}
-	| declaration_list declaration 
+	| declaration_list declaration
 	{
 		LOG("declaration_list -> declaration_list declaration");
 	}
@@ -220,13 +216,13 @@ declaration:
 	| AUTO IDENTIFIER '=' expression ';'
 	{
 		LOG("declaration -> AUTO IDENTIFIER '=' expression ';' (ID: %s)", $2);
-		local_offset += 4;
+		local_offset -= 4;
 		emit("\tsub esp, 4\n");
 		if (addVariable($2, current_function) == ERROR) {
 			YYERROR;
 		}
 		set_variable_offset($2, current_function, local_offset);
-		emit("\tmov DWORD PTR [ebp-%d], eax\n", local_offset);
+		emit("\tmov DWORD PTR [ebp%+d], eax\n", local_offset);
 	}
 	;
 
@@ -234,7 +230,7 @@ identifier_list:
 	IDENTIFIER
 	{
 		LOG("identifier_list -> IDENTIFIER (ID: %s)", $1);
-		local_offset += 4;
+		local_offset -= 4;
 		emit("\tsub esp, 4\n");
 		if (addVariable($1, current_function) == ERROR) {
 			YYERROR;
@@ -244,23 +240,25 @@ identifier_list:
 	| IDENTIFIER '[' expression ']'
 	{
 		LOG("identifier_list -> IDENTIFIER '[' expression ']' (ID: %s)", $1);
-		int base_offset = local_offset + 4;
+		local_offset -= 4;
+		/* Reserve slot for the array base pointer. */
+		emit("\tsub esp, 4\n");
 
 		emit("\tmov ebx, eax\n");
 		emit("\tshl ebx, 2\n");
 		emit("\tsub esp, ebx\n");
-		
-		local_offset += 4;
-		
+		emit("\tlea ecx, [esp]\n");
+		emit("\tmov [ebp%+d], ecx\n", local_offset);
+
 		if (addVariable($1, current_function) == ERROR) {
 			YYERROR;
 		}
-		set_variable_offset($1, current_function, base_offset);
+		set_variable_offset($1, current_function, local_offset);
 	}
 	| identifier_list ',' IDENTIFIER
 	{
 		LOG("identifier_list -> identifier_list ',' IDENTIFIER (ID: %s)", $3);
-		local_offset += 4;
+		local_offset -= 4;
 		emit("\tsub esp, 4\n");
 		if (addVariable($3, current_function) == ERROR) {
 			YYERROR;
@@ -270,18 +268,20 @@ identifier_list:
 	| identifier_list ',' IDENTIFIER '[' expression ']'
 	{
 		LOG("identifier_list -> identifier_list ',' IDENTIFIER '[' expression ']' (ID: %s)", $3);
-		int base_offset = local_offset + 4;
+		local_offset -= 4;
+		/* Reserve slot for the array base pointer. */
+		emit("\tsub esp, 4\n");
 
 		emit("\tmov ebx, eax\n");
 		emit("\tshl ebx, 2\n");
 		emit("\tsub esp, ebx\n");
-		
-		local_offset += 4;
-		
+		emit("\tlea ecx, [esp]\n");
+		emit("\tmov [ebp%+d], ecx\n", local_offset);
+
 		if (addVariable($3, current_function) == ERROR) {
 			YYERROR;
 		}
-		set_variable_offset($3, current_function, base_offset);
+		set_variable_offset($3, current_function, local_offset);
 	}
 	;
 
@@ -393,8 +393,13 @@ return__sttmt:
 	RETURN '(' expression ')' ';'
 	{
 		LOG("return__sttmt -> RETURN '(' expression ')' ';'");
-		emit("\tmov esp, ebp\n");
-		emit("\tpop ebp\n");
+		emit("\tleave\n");
+		emit("\tret\n");
+	}
+	| RETURN ';'
+	{
+		/* Return without value leaves eax unchanged. */
+		emit("\tleave\n");
 		emit("\tret\n");
 	}
 	;
@@ -415,7 +420,7 @@ lvalue:
 			fprintf(stderr, "Error: Variable '%s' not declared\n", $1);
 			YYERROR;
 		}
-		emit("\tlea eax, [ebp-%d]\n", offset);
+		emit("\tlea eax, [ebp%+d]\n", offset);
 	}
 	| IDENTIFIER '[' expression ']'
 	{
@@ -425,9 +430,9 @@ lvalue:
 			fprintf(stderr, "Error: Array '%s' not declared\n", $1);
 			YYERROR;
 		}
-		emit("\tlea ebx, [ebp-%d]\n", offset);
+		emit("\tmov ebx, DWORD PTR [ebp%+d]\n", offset);
 		emit("\tshl eax, 2\n");
-		emit("\tsub ebx, eax\n");
+		emit("\tadd ebx, eax\n");
 		emit("\tmov eax, ebx\n");
 	}
 	;
@@ -621,13 +626,18 @@ primary_expression:
 		int offset = get_variable_offset($1, current_function);
 		if (offset == -1) {
 			if (variableExists($1, NULL)) {
-				emit("\tmov eax, DWORD PTR [%s]\n", $1);
+				/* Load extern/global symbol value through its address. */
+				emit("\tlea eax, %s\n", $1);
+				emit("\tmov eax, [eax]\n");
+			} else if (functionExists($1)) {
+				/* Load function address as a value. */
+				emit("\tlea eax, %s\n", $1);
 			} else {
 				fprintf(stderr, "Error: Variable '%s' not declared\n", $1);
 				YYERROR;
 			}
 		} else {
-			emit("\tmov eax, DWORD PTR [ebp-%d]\n", offset);
+			emit("\tmov eax, DWORD PTR [ebp%+d]\n", offset);
 		}
 	}
 	| STRING
@@ -635,16 +645,44 @@ primary_expression:
 		LOG("primary_expression -> STRING (valor: %s)", $1);
 		char *label = new_label_str(".LC");
 		emit(".section .rodata\n");
+		emit("\t.long %s + 4\n", label);
 		emit("%s:\n", label);
 		emit("\t.string %s\n", $1);
 		emit(".text\n");
-		emit("\tmov eax, %s\n", label);
+		emit("\tlea eax, %s\n", label);
 		free(label);
 
 	}
 	| '(' expression ')'
 	{
 		LOG("primary_expression -> '(' expression ')'");
+	}
+	| '(' '*' IDENTIFIER ')' '('
+	{
+		int offset = get_variable_offset($3, current_function);
+		/* Load function pointer value for indirect call. */
+		if (offset != -1)
+			emit("\tmov eax, DWORD PTR [ebp%+d]\n", offset);
+		else if (variableExists($3, NULL))
+			emit("\tlea eax, %s\n\tmov eax, [eax]\n", $3);
+		else
+			emit("\tlea eax, %s\n", $3);
+		emit("\tpush eax\n");
+	}
+	argument_list ')'
+	{
+		/* Call through function pointer expression. */
+		if (arg_count > 0) {
+			emit("\tmov ebx, [esp+0]\n");
+			emit("\tmov ecx, [esp+%d]\n", arg_count * 4);
+			emit("\tmov [esp+%d], ebx\n", arg_count * 4);
+			emit("\tmov [esp+0], ecx\n");
+		}
+		emit("\tpop eax\n");
+		emit("\tmov eax, [eax]\n");
+		emit("\tcall eax\n");
+		if (arg_count > 0)
+			emit("\tadd esp, %d\n", arg_count * 4);
 	}
 	| IDENTIFIER '[' expression ']'
 	{
@@ -654,18 +692,38 @@ primary_expression:
 			fprintf(stderr, "Error: Array '%s' not declared\n", $1);
 			YYERROR;
 		}
-		emit("\tlea ebx, [ebp-%d]\n", offset);
+		emit("\tmov ebx, DWORD PTR [ebp%+d]\n", offset);
 		emit("\tshl eax, 2\n");
-		emit("\tsub ebx, eax\n");
+		emit("\tadd ebx, eax\n");
 		emit("\tmov eax, DWORD PTR [ebx]\n");
 	}
-	| IDENTIFIER '(' argument_list ')'
+	| IDENTIFIER '('
+	{
+		int offset = get_variable_offset($1, current_function);
+		/* Push callee descriptor address before arguments. */
+		if (offset != -1)
+			emit("\tmov eax, DWORD PTR [ebp%+d]\n", offset);
+		else if (variableExists($1, NULL))
+			emit("\tlea eax, %s\n\tmov eax, [eax]\n", $1);
+		else
+			emit("\tlea eax, %s\n", $1);
+		emit("\tpush eax\n");
+	}
+	argument_list ')'
 	{
 		LOG("primary_expression -> IDENTIFIER '(' argument_list ')' (función: %s)", $1);
-		emit("\tcall %s\n", $1);
+		/* Swap callee with first argument, then call through descriptor. */
 		if (arg_count > 0) {
-			emit("\tadd esp, %d\n", arg_count * 4);
+			emit("\tmov ebx, [esp+0]\n");
+			emit("\tmov ecx, [esp+%d]\n", arg_count * 4);
+			emit("\tmov [esp+%d], ebx\n", arg_count * 4);
+			emit("\tmov [esp+0], ecx\n");
 		}
+		emit("\tpop eax\n");
+		emit("\tmov eax, [eax]\n");
+		emit("\tcall eax\n");
+		if (arg_count > 0)
+			emit("\tadd esp, %d\n", arg_count * 4);
 	}
 	;
 
@@ -703,12 +761,22 @@ int yywrap(void)
 
 int main(int ac, char **av)
 {
-	file_t	files;
+	FILE *in = stdin;
 
-	initFile(&files, ac, av);
-	files.readFiles(&files);
-	files.clear(&files);
-	return 0;
-	yyparse();
+	if (ac > 1 && strcmp(av[1], "-") != 0) {
+		in = fopen(av[1], "r");
+		if (!in) {
+			fprintf(stderr, "Error: cannot open '%s'\n", av[1]);
+			return 1;
+		}
+	}
+	yyin = in;
+	if (yyparse() != 0) {
+		if (in != stdin)
+			fclose(in);
+		return 1;
+	}
+	if (in != stdin)
+		fclose(in);
 	return 0;
 }
