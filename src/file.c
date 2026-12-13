@@ -3,15 +3,16 @@
 int checkExtension(char *name, int size)
 {
 	if (size < 3) {
-		fprintf(stderr, "Error: \
-		The file name must include its extension and a \
-		name consisting of at least one character.\n");
+		fprintf(stderr,
+				"Error: The file name must include its extension "
+				"and a name consisting of at least one character.\n");
 		return ERROR;
 	}
 
 	char *exten = &name[size - 2];
+
 	if (strncmp(".b", exten, 2)) {
-		fprintf(stderr , "Error: file extension %s\n", name);
+		fprintf(stderr, "Error: file extension %s\n", name);
 		return ERROR;
 	}
 	return false;
@@ -37,10 +38,10 @@ void clearFiles(file_t *self)
 {
 	if (!self->files || !*self->files)
 		return;
-	
+
 	int i = 0;
 
-	while(self->files[i]) {
+	while (self->files[i]) {
 		free(self->files[i]);
 		self->files[i] = NULL;
 		++i;
@@ -82,10 +83,11 @@ int addBuffer(file_t *self, FILE *fp)
 		size_t lenLine = (size_t)nread;
 
 		char *new_buff = realloc(self->buffer, self->lenBuff + lenLine + 1);
+
 		if (!new_buff) {
 			free(self->line);
 			fclose(fp);
-			exit(exitError(err_mem, "realloc failed in addBuffer"));
+			exit(exitError(err_mem, "realloc failed"));
 		}
 		self->buffer = new_buff;
 
@@ -114,8 +116,7 @@ int readFiles(file_t *self)
 	}
 	int		i = 0;
 
-	while (self->files[i])
-	{
+	while (self->files[i]) {
 		fprintf(stderr, "*%s*\n", self->files[i]);
 		FILE *fp = fopen(self->files[i], "r");
 
@@ -154,7 +155,7 @@ int initFile(file_t *self, int numFile, char **name)
 
 	if (!self->files)
 		exit(exitError(err_mem, "memory allocation in files"));
-	for(int i = 0; i < (numFile - 1); i++) {
+	for (int i = 0; i < (numFile - 1); i++) {
 		int sizeFile = strlen(name[i + 1]);
 
 		if (checkFiles(name[i + 1], sizeFile) == ERROR) {
