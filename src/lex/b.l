@@ -65,6 +65,9 @@ static int parse_char(const char *s, int *consumed)
 "if"			{ return IF; }
 "else"			{ return ELSE; }
 "while"			{ return WHILE; }
+"for"			{ return FOR; }
+"break"			{ return BREAK; }
+"continue"		{ return CONTINUE; }
 "return"		{ return RETURN; }
 
 "++"			{ return INC; }

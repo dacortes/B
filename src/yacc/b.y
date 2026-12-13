@@ -29,13 +29,15 @@ char	*current_epilogue = NULL;
 #define IF_LABEL_STACK_DEPTH 256
 #define LOOP_LABEL_STACK_DEPTH 256
 
-/* Label stacks keep nested if and while statements independent. */
+/* Label stacks keep nested if and loop statements independent. */
 static char *if_else_stack[IF_LABEL_STACK_DEPTH];
 static char *if_end_stack[IF_LABEL_STACK_DEPTH];
 static int if_depth;
 
 static char *loop_start_stack[LOOP_LABEL_STACK_DEPTH];
 static char *loop_end_stack[LOOP_LABEL_STACK_DEPTH];
+static char *loop_continue_stack[LOOP_LABEL_STACK_DEPTH];
+static char *loop_body_stack[LOOP_LABEL_STACK_DEPTH];
 static int loop_depth;
 
 static void pop_if_labels(void)
@@ -47,9 +49,13 @@ static void pop_if_labels(void)
 
 static void pop_loop_labels(void)
 {
-	loop_depth--;
-	free(loop_start_stack[loop_depth]);
-	free(loop_end_stack[loop_depth]);
+	int depth = --loop_depth;
+
+	if (loop_continue_stack[depth] != loop_start_stack[depth])
+		free(loop_continue_stack[depth]);
+	free(loop_start_stack[depth]);
+	free(loop_end_stack[depth]);
+	free(loop_body_stack[depth]);
 }
 
 %}
@@ -62,9 +68,11 @@ static void pop_loop_labels(void)
 %token <str> IDENTIFIER STRING
 %token <num> NUMBER
 %destructor { free($$); } <str>
-%token AUTO EXTRN IF ELSE WHILE RETURN
+%token AUTO EXTRN IF ELSE WHILE FOR BREAK CONTINUE RETURN
 %token EQ NE LE GE AND OR
 %token INC DEC
+
+%type <num> expression_opt
 
 %nonassoc IFX
 %nonassoc ELSE
@@ -341,6 +349,18 @@ statement:
 	{
 		LOG("statement -> while_sttmt");
 	}
+	| for_sttmt
+	{
+		LOG("statement -> for_sttmt");
+	}
+	| break_sttmt
+	{
+		LOG("statement -> break_sttmt");
+	}
+	| continue_sttmt
+	{
+		LOG("statement -> continue_sttmt");
+	}
 	| return__sttmt
 	{
 		LOG("statement -> return__sttmt");
@@ -415,6 +435,8 @@ while_prefix:
 		}
 		loop_start_stack[loop_depth] = new_label(".L");
 		loop_end_stack[loop_depth] = new_label(".L");
+		loop_continue_stack[loop_depth] = loop_start_stack[loop_depth];
+		loop_body_stack[loop_depth] = NULL;
 		emit("%s:\n", loop_start_stack[loop_depth]);
 		loop_depth++;
 	}
@@ -435,6 +457,67 @@ while_sttmt:
 	}
 	;
 
+for_sttmt:
+	FOR '(' expression_opt ';'
+	{
+		if (loop_depth >= LOOP_LABEL_STACK_DEPTH) {
+			yyerror("for nesting too deep");
+			YYERROR;
+		}
+		loop_start_stack[loop_depth] = new_label(".L");
+		loop_end_stack[loop_depth] = new_label(".L");
+		loop_continue_stack[loop_depth] = new_label(".L");
+		loop_body_stack[loop_depth] = new_label(".L");
+		emit("%s:\n", loop_start_stack[loop_depth]);
+		loop_depth++;
+	}
+	expression_opt ';'
+	{
+		if ($6) {
+			emit("\tcmp eax, 0\n");
+			emit("\tje %s\n", loop_end_stack[loop_depth - 1]);
+		}
+		emit("\tjmp %s\n", loop_body_stack[loop_depth - 1]);
+		emit("%s:\n", loop_continue_stack[loop_depth - 1]);
+	}
+	expression_opt ')'
+	{
+		emit("\tjmp %s\n", loop_start_stack[loop_depth - 1]);
+		emit("%s:\n", loop_body_stack[loop_depth - 1]);
+	}
+	statement
+	{
+		LOG("for_sttmt -> FOR '(' expression_opt ';' expression_opt ';' expression_opt ')' statement");
+		emit("\tjmp %s\n", loop_continue_stack[loop_depth - 1]);
+		emit("%s:\n", loop_end_stack[loop_depth - 1]);
+		pop_loop_labels();
+	}
+	;
+
+break_sttmt:
+	BREAK ';'
+	{
+		LOG("break_sttmt -> BREAK ';'");
+		if (loop_depth == 0) {
+			yyerror("break outside loop");
+			YYERROR;
+		}
+		emit("\tjmp %s\n", loop_end_stack[loop_depth - 1]);
+	}
+	;
+
+continue_sttmt:
+	CONTINUE ';'
+	{
+		LOG("continue_sttmt -> CONTINUE ';'");
+		if (loop_depth == 0) {
+			yyerror("continue outside loop");
+			YYERROR;
+		}
+		emit("\tjmp %s\n", loop_continue_stack[loop_depth - 1]);
+	}
+	;
+
 return__sttmt:
 	RETURN '(' expression ')' ';'
 	{
@@ -452,6 +535,17 @@ expression:
 	assignment_expression
 	{
 		LOG("expression -> assignment_expression");
+	}
+	;
+
+expression_opt:
+	%empty
+	{
+		$$ = 0;
+	}
+	| expression
+	{
+		$$ = 1;
 	}
 	;
 
