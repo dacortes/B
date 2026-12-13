@@ -61,4 +61,7 @@ dkms.conf
 
 
 .gen
+lex.yy.c
+y.tab.c
+y.tab.h
 B

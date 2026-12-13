@@ -23,7 +23,7 @@
  * This global variable is initialized to NULL and is reallocated as
  * new functions are added.
  */
-struct function_t *functions = NULL;
+struct function_t *functions;
 
 /**
  * @var idxf
@@ -31,7 +31,7 @@ struct function_t *functions = NULL;
  *
  * This counter is incremented each time a function is successfully added.
  */
-int idxf = 0;
+int idxf;
 
 /**
  * @var var_table
@@ -40,7 +40,7 @@ int idxf = 0;
  * This table stores both global and local variables. Scopes are used
  * to differentiate variables with the same name in different functions.
  */
-struct var_symbol *var_table = NULL;
+struct var_symbol *var_table;
 
 /**
  * @var idxv
@@ -49,7 +49,7 @@ struct var_symbol *var_table = NULL;
  * This counter is incremented each time a function is successfully added.
  */
 
-int idxv = 0;
+int idxv;
 
 /*==============================================================================
  *                         Symbol Table Implementation
@@ -169,12 +169,14 @@ int addVariable(char *name, char *scope)
 	var_table[idxv].scope = scope ? strdup(scope) : NULL;
 	var_table[idxv].defined = 1;
 	var_table[idxv].offset = 0;
+	var_table[idxv].is_array = 0;
 	idxv++;
 	return 0;
 }
 
 
-int get_variable_offset(char *name, char *scope) {
+int get_variable_offset(char *name, char *scope)
+{
 	for (int i = 0; i < idxv; i++) {
 		if (strcmp(var_table[i].name, name) == 0) {
 			if ((scope == NULL && var_table[i].scope == NULL) ||
@@ -187,7 +189,8 @@ int get_variable_offset(char *name, char *scope) {
 	return -1;
 }
 
-void set_variable_offset(char *name, char *scope, int offset) {
+void set_variable_offset(char *name, char *scope, int offset)
+{
 	for (int i = 0; i < idxv; i++) {
 		if (strcmp(var_table[i].name, name) == 0) {
 			if ((scope == NULL && var_table[i].scope == NULL) ||
@@ -198,6 +201,33 @@ void set_variable_offset(char *name, char *scope, int offset) {
 			}
 		}
 	}
+}
+
+void set_variable_array(char *name, char *scope)
+{
+	for (int i = 0; i < idxv; i++) {
+		if (strcmp(var_table[i].name, name) == 0) {
+			if ((scope == NULL && var_table[i].scope == NULL) ||
+				(scope != NULL && var_table[i].scope != NULL &&
+				strcmp(var_table[i].scope, scope) == 0)) {
+				var_table[i].is_array = 1;
+				return;
+			}
+		}
+	}
+}
+
+int is_array_variable(char *name, char *scope)
+{
+	for (int i = 0; i < idxv; i++) {
+		if (strcmp(var_table[i].name, name) == 0) {
+			if ((scope == NULL && var_table[i].scope == NULL) ||
+				(scope != NULL && var_table[i].scope != NULL &&
+				strcmp(var_table[i].scope, scope) == 0))
+				return var_table[i].is_array;
+		}
+	}
+	return 0;
 }
 
 

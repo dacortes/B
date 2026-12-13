@@ -24,10 +24,33 @@ int		var_count = 0;
 int		arg_count = 0;
 
 char	*current_function = NULL;
-char	*current_loop_start = NULL;
-char	*current_loop_end = NULL;
-char	*current_if_end = NULL;
-char	*current_else_label = NULL;
+char	*current_epilogue = NULL;
+
+#define IF_LABEL_STACK_DEPTH 256
+#define LOOP_LABEL_STACK_DEPTH 256
+
+/* Label stacks keep nested if and while statements independent. */
+static char *if_else_stack[IF_LABEL_STACK_DEPTH];
+static char *if_end_stack[IF_LABEL_STACK_DEPTH];
+static int if_depth;
+
+static char *loop_start_stack[LOOP_LABEL_STACK_DEPTH];
+static char *loop_end_stack[LOOP_LABEL_STACK_DEPTH];
+static int loop_depth;
+
+static void pop_if_labels(void)
+{
+	if_depth--;
+	free(if_else_stack[if_depth]);
+	free(if_end_stack[if_depth]);
+}
+
+static void pop_loop_labels(void)
+{
+	loop_depth--;
+	free(loop_start_stack[loop_depth]);
+	free(loop_end_stack[loop_depth]);
+}
 
 %}
 
@@ -119,6 +142,7 @@ func_head:
 		local_offset = 0;
 		param_offset = 8;
 		current_function = strdup($1);
+		current_epilogue = new_label(".L");
 		emit(".globl %s\n", $1);
 		emit("%s:\n", $1);
 		/* Function descriptor cell points to code entry. */
@@ -141,8 +165,11 @@ function_def:
 			YYERROR;
 		}
 
+		emit("%s:\n", current_epilogue);
 		emit("\tleave\n");
 		emit("\tret\n");
+		free(current_epilogue);
+		current_epilogue = NULL;
 
 		free(current_function);
 		current_function = NULL;
@@ -160,8 +187,11 @@ function_def:
 			YYERROR;
 		}
 
+		emit("%s:\n", current_epilogue);
 		emit("\tleave\n");
 		emit("\tret\n");
+		free(current_epilogue);
+		current_epilogue = NULL;
 
 		free(current_function);
 		current_function = NULL;
@@ -213,6 +243,10 @@ declaration:
 	{
 		LOG("declaration -> AUTO identifier_list ';'");
 	}
+	| EXTRN extern_list ';'
+	{
+		LOG("declaration -> EXTRN extern_list ';'");
+	}
 	| AUTO IDENTIFIER '=' expression ';'
 	{
 		LOG("declaration -> AUTO IDENTIFIER '=' expression ';' (ID: %s)", $2);
@@ -254,6 +288,7 @@ identifier_list:
 			YYERROR;
 		}
 		set_variable_offset($1, current_function, local_offset);
+		set_variable_array($1, current_function);
 	}
 	| identifier_list ',' IDENTIFIER
 	{
@@ -282,6 +317,7 @@ identifier_list:
 			YYERROR;
 		}
 		set_variable_offset($3, current_function, local_offset);
+		set_variable_array($3, current_function);
 	}
 	;
 
@@ -329,50 +365,63 @@ expression_sttmt:
 if_prefix:
 	IF '('
 	{
-		current_else_label = new_label(".L");
-		current_if_end = new_label(".L");
+		if (if_depth >= IF_LABEL_STACK_DEPTH) {
+			yyerror("if nesting too deep");
+			YYERROR;
+		}
+		if_else_stack[if_depth] = new_label(".L");
+		if_end_stack[if_depth] = new_label(".L");
+		if_depth++;
+	}
+	;
+
+if_condition:
+	%empty
+	{
+		emit("\tcmp eax, 0\n");
+		emit("\tje %s\n", if_else_stack[if_depth - 1]);
+	}
+	;
+
+else_prefix:
+	ELSE
+	{
+		emit("\tjmp %s\n", if_end_stack[if_depth - 1]);
+		emit("%s:\n", if_else_stack[if_depth - 1]);
 	}
 	;
 
 if_sttmt:
-	if_prefix expression ')' statement  %prec IFX
+	if_prefix expression ')' if_condition statement  %prec IFX
 	{
 		LOG("if_sttmt -> IF '(' expression ')' statement (sin else)");
-		emit("\tcmp eax, 0\n");
-		emit("\tje %s\n", current_else_label);
-		emit("%s:\n", current_else_label);
-		emit("%s:\n", current_if_end);
-		free(current_else_label);
-		free(current_if_end);
-		current_else_label = NULL;
-		current_if_end = NULL;
+		emit("%s:\n", if_else_stack[if_depth - 1]);
+		pop_if_labels();
 	}
-	| if_prefix expression ')' statement ELSE statement
+	| if_prefix expression ')' if_condition statement else_prefix statement
 	{
 		LOG("if_sttmt -> IF '(' expression ')' statement ELSE statement");
-		emit("\tcmp eax, 0\n");
-		emit("\tje %s\n", current_else_label);
-		emit("\tjmp %s\n", current_if_end);
-		emit("%s:\n", current_else_label);
-		emit("%s:\n", current_if_end);
-		free(current_else_label);
-		free(current_if_end);
-		current_else_label = NULL;
-		current_if_end = NULL;
+		emit("%s:\n", if_end_stack[if_depth - 1]);
+		pop_if_labels();
 	}
 	;
 
 while_prefix:
 	WHILE '('
 	{
-		current_loop_start = new_label(".L");
-		current_loop_end = new_label(".L");
-		emit("%s:\n", current_loop_start);
+		if (loop_depth >= LOOP_LABEL_STACK_DEPTH) {
+			yyerror("while nesting too deep");
+			YYERROR;
+		}
+		loop_start_stack[loop_depth] = new_label(".L");
+		loop_end_stack[loop_depth] = new_label(".L");
+		emit("%s:\n", loop_start_stack[loop_depth]);
+		loop_depth++;
 	}
 	expression ')'
 	{
 		emit("\tcmp eax, 0\n");
-		emit("\tje %s\n", current_loop_end);
+		emit("\tje %s\n", loop_end_stack[loop_depth - 1]);
 	}
 	;
 
@@ -380,12 +429,9 @@ while_sttmt:
 	while_prefix statement
 	{
 		LOG("while_sttmt -> WHILE '(' expression ')' statement");
-		emit("\tjmp %s\n", current_loop_start);
-		emit("%s:\n", current_loop_end);
-		free(current_loop_start);
-		free(current_loop_end);
-		current_loop_start = NULL;
-		current_loop_end = NULL;
+		emit("\tjmp %s\n", loop_start_stack[loop_depth - 1]);
+		emit("%s:\n", loop_end_stack[loop_depth - 1]);
+		pop_loop_labels();
 	}
 	;
 
@@ -393,14 +439,12 @@ return__sttmt:
 	RETURN '(' expression ')' ';'
 	{
 		LOG("return__sttmt -> RETURN '(' expression ')' ';'");
-		emit("\tleave\n");
-		emit("\tret\n");
+		emit("\tjmp %s\n", current_epilogue);
 	}
 	| RETURN ';'
 	{
 		/* Return without value leaves eax unchanged. */
-		emit("\tleave\n");
-		emit("\tret\n");
+		emit("\tjmp %s\n", current_epilogue);
 	}
 	;
 
@@ -431,7 +475,8 @@ lvalue:
 			YYERROR;
 		}
 		emit("\tmov ebx, DWORD PTR [ebp%+d]\n", offset);
-		emit("\tshl eax, 2\n");
+		if (is_array_variable($1, current_function))
+			emit("\tshl eax, 2\n");
 		emit("\tadd ebx, eax\n");
 		emit("\tmov eax, ebx\n");
 	}
@@ -588,29 +633,39 @@ unary_expression:
 	{
 		LOG("unary_expression -> primary_expression");
 	}
-	| INC unary_expression
+	| INC lvalue
 	{
-		LOG("unary_expression -> INC unary_expression (pre-incremento)");
-		emit("\tinc eax\n");
-	}
-	| DEC unary_expression
-	{
-		LOG("unary_expression -> DEC unary_expression (pre-decremento)");
-		emit("\tdec eax\n");
-	}
-	| primary_expression INC
-	{
-		LOG("unary_expression -> primary_expression INC (post-incremento)");
+		LOG("unary_expression -> INC lvalue (pre-increment)");
 		emit("\tmov ebx, eax\n");
+		emit("\tmov eax, DWORD PTR [ebx]\n");
 		emit("\tinc eax\n");
-		emit("\tmov eax, ebx\n");
+		emit("\tmov DWORD PTR [ebx], eax\n");
 	}
-	| primary_expression DEC
+	| DEC lvalue
 	{
-		LOG("unary_expression -> primary_expression DEC (post-decremento)");
+		LOG("unary_expression -> DEC lvalue (pre-decrement)");
 		emit("\tmov ebx, eax\n");
+		emit("\tmov eax, DWORD PTR [ebx]\n");
 		emit("\tdec eax\n");
-		emit("\tmov eax, ebx\n");
+		emit("\tmov DWORD PTR [ebx], eax\n");
+	}
+	| lvalue INC
+	{
+		LOG("unary_expression -> lvalue INC (post-increment)");
+		emit("\tmov ebx, eax\n");
+		emit("\tmov eax, DWORD PTR [ebx]\n");
+		emit("\tmov ecx, eax\n");
+		emit("\tinc ecx\n");
+		emit("\tmov DWORD PTR [ebx], ecx\n");
+	}
+	| lvalue DEC
+	{
+		LOG("unary_expression -> lvalue DEC (post-decrement)");
+		emit("\tmov ebx, eax\n");
+		emit("\tmov eax, DWORD PTR [ebx]\n");
+		emit("\tmov ecx, eax\n");
+		emit("\tdec ecx\n");
+		emit("\tmov DWORD PTR [ebx], ecx\n");
 	}
 	;
 
@@ -671,18 +726,18 @@ primary_expression:
 	}
 	argument_list ')'
 	{
+		int i;
 		/* Call through function pointer expression. */
-		if (arg_count > 0) {
-			emit("\tmov ebx, [esp+0]\n");
-			emit("\tmov ecx, [esp+%d]\n", arg_count * 4);
-			emit("\tmov [esp+%d], ebx\n", arg_count * 4);
-			emit("\tmov [esp+0], ecx\n");
+		for (i = 0; i < arg_count / 2; i++) {
+			emit("\tmov ebx, DWORD PTR [esp+%d]\n", i * 4);
+			emit("\tmov ecx, DWORD PTR [esp+%d]\n", (arg_count - 1 - i) * 4);
+			emit("\tmov DWORD PTR [esp+%d], ecx\n", i * 4);
+			emit("\tmov DWORD PTR [esp+%d], ebx\n", (arg_count - 1 - i) * 4);
 		}
-		emit("\tpop eax\n");
-		emit("\tmov eax, [eax]\n");
+		emit("\tmov eax, DWORD PTR [esp+%d]\n", arg_count * 4);
+		emit("\tmov eax, DWORD PTR [eax]\n");
 		emit("\tcall eax\n");
-		if (arg_count > 0)
-			emit("\tadd esp, %d\n", arg_count * 4);
+		emit("\tadd esp, %d\n", (arg_count + 1) * 4);
 	}
 	| IDENTIFIER '[' expression ']'
 	{
@@ -693,7 +748,8 @@ primary_expression:
 			YYERROR;
 		}
 		emit("\tmov ebx, DWORD PTR [ebp%+d]\n", offset);
-		emit("\tshl eax, 2\n");
+		if (is_array_variable($1, current_function))
+			emit("\tshl eax, 2\n");
 		emit("\tadd ebx, eax\n");
 		emit("\tmov eax, DWORD PTR [ebx]\n");
 	}
@@ -703,27 +759,25 @@ primary_expression:
 		/* Push callee descriptor address before arguments. */
 		if (offset != -1)
 			emit("\tmov eax, DWORD PTR [ebp%+d]\n", offset);
-		else if (variableExists($1, NULL))
-			emit("\tlea eax, %s\n\tmov eax, [eax]\n", $1);
 		else
 			emit("\tlea eax, %s\n", $1);
 		emit("\tpush eax\n");
 	}
 	argument_list ')'
 	{
+		int i;
 		LOG("primary_expression -> IDENTIFIER '(' argument_list ')' (función: %s)", $1);
-		/* Swap callee with first argument, then call through descriptor. */
-		if (arg_count > 0) {
-			emit("\tmov ebx, [esp+0]\n");
-			emit("\tmov ecx, [esp+%d]\n", arg_count * 4);
-			emit("\tmov [esp+%d], ebx\n", arg_count * 4);
-			emit("\tmov [esp+0], ecx\n");
+		/* Reverse arguments in place, then call through descriptor. */
+		for (i = 0; i < arg_count / 2; i++) {
+			emit("\tmov ebx, DWORD PTR [esp+%d]\n", i * 4);
+			emit("\tmov ecx, DWORD PTR [esp+%d]\n", (arg_count - 1 - i) * 4);
+			emit("\tmov DWORD PTR [esp+%d], ecx\n", i * 4);
+			emit("\tmov DWORD PTR [esp+%d], ebx\n", (arg_count - 1 - i) * 4);
 		}
-		emit("\tpop eax\n");
-		emit("\tmov eax, [eax]\n");
+		emit("\tmov eax, DWORD PTR [esp+%d]\n", arg_count * 4);
+		emit("\tmov eax, DWORD PTR [eax]\n");
 		emit("\tcall eax\n");
-		if (arg_count > 0)
-			emit("\tadd esp, %d\n", arg_count * 4);
+		emit("\tadd esp, %d\n", (arg_count + 1) * 4);
 	}
 	;
 

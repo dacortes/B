@@ -55,6 +55,7 @@ struct var_symbol {
 	char *scope;	/**< NULL for global, function name for local */
 	int defined;	/**< 1 if defined, 0 if extern reference */
 	int offset;		/**< Stack offset (for locals) */
+	int is_array;	/**< 1 if declared as a local array */
 };
 
 /**
@@ -150,6 +151,23 @@ void clearVariables(void);
 int get_variable_offset(char *name, char *scope);
 
 void set_variable_offset(char *name, char *scope, int offset);
+
+/**
+ * @brief Marks a variable as a local array.
+ *
+ * @param name  Variable name to mark.
+ * @param scope The scope of the variable.
+ */
+void set_variable_array(char *name, char *scope);
+
+/**
+ * @brief Checks whether a variable was declared as a local array.
+ *
+ * @param name  Variable name to look up.
+ * @param scope The scope of the variable.
+ * @return 1 if the variable is a local array, 0 otherwise.
+ */
+int is_array_variable(char *name, char *scope);
 
 /**
  * @brief Checks whether a function with the given name already exists.
