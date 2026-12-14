@@ -1,4 +1,5 @@
-#include "buffer.h"
+// SPDX-License-Identifier: GPL-2.0
+#include <buffer.h>
 
 static char *output_buffer;
 static size_t output_size;

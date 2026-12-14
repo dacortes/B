@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 #ifndef FILE_H
 # define FILE_H
 
@@ -19,6 +20,8 @@ struct file_s {
 	void (*clearFiles)(file_t *self);
 	void (*clear)(file_t *self);
 };
+
+typedef struct file_s file_t;
 
 int	initFile(file_t *self, int numFile, char **name);
 #endif

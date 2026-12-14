@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 #ifndef ERRORS_H
 #define ERRORS_H
 
@@ -5,10 +6,12 @@
 #include <stdlib.h>
 #include <symbol_table.h>
 
-typedef enum errors_e {
+enum errors_e {
 	err_param = 1,
 	err_mem,
-} errors;
+};
+
+typedef enum errors_e errors;
 
 int exitError(int numErr, char *str);
 #endif

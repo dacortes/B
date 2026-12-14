@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 #include <errors.h>
 
 int exitError(int numErr, char *str)

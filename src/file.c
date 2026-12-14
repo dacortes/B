@@ -1,11 +1,11 @@
+// SPDX-License-Identifier: GPL-2.0
 #include <file.h>
 
 int checkExtension(char *name, int size)
 {
 	if (size < 3) {
 		fprintf(stderr,
-				"Error: The file name must include its extension "
-				"and a name consisting of at least one character.\n");
+			"Error: The file name must include its extension and a name consisting of at least one character.\n");
 		return ERROR;
 	}
 
