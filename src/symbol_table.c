@@ -46,7 +46,7 @@ struct var_symbol *var_table;
  * @var idxv
  * @brief Number of variables currently stored in the symbol table.
  *
- * This counter is incremented each time a function is successfully added.
+ * This counter is incremented each time a variable is successfully added.
  */
 
 int idxv;
@@ -142,7 +142,7 @@ void clearVariables(void)
  *
  * @note The function uses strdup() to duplicate the name and scope
  *       strings, so the caller is responsible for freeing their own
- *       copies. On failure, the table is cleared to maintain consistency.
+ *       copies. On any allocation failure the table is cleared.
  */
 
 int addVariable(char *name, char *scope)
@@ -174,7 +174,22 @@ int addVariable(char *name, char *scope)
 	return 0;
 }
 
-
+/**
+ * @brief Returns the stack offset recorded for a variable.
+ *
+ * Scans var_table for an entry whose name and scope both match the
+ * given arguments and returns its offset field. Scope matching follows
+ * the same rule as the other var_table helpers: a NULL scope matches
+ * only entries stored with a NULL scope, while a non-NULL scope
+ * requires the stored scope to be non-NULL and equal. Callers cannot
+ * distinguish "variable not found" from a legitimate offset of -1;
+ * a variable is expected to have been registered and have its offset
+ * set via set_variable_offset() before this call.
+ *
+ * @param name Variable name to look up.
+ * @param _scope Scope string, or NULL for the file/global scope.
+ * @return int Recorded offset, or -1 if no entry matches.
+ */
 int get_variable_offset(char *name, char *scope)
 {
 	for (int i = 0; i < idxv; i++) {
@@ -189,6 +204,23 @@ int get_variable_offset(char *name, char *scope)
 	return -1;
 }
 
+/**
+ * @brief Stores the stack offset of a variable.
+ *
+ * Locates the var_table entry whose name and scope both match the
+ * given arguments and records @offset in its offset field. Scope
+ * matching follows the same rule as the other var_table helpers: a
+ * NULL scope matches only entries stored with a NULL scope, while a
+ * non-NULL scope requires the stored scope to be non-NULL and equal.
+ * The function does not validate that @offset is aligned or within
+ * any particular range; it is the caller's responsibility to pass a
+ * value consistent with the frame layout. If no entry matches, the
+ * call has no effect.
+ *
+ * @param name Variable name whose offset is being recorded.
+ * @param _scope Scope string, or NULL for the file/global scope.
+ * @param offset Stack offset to store (typically negative for locals).
+ */
 void set_variable_offset(char *name, char *scope, int offset)
 {
 	for (int i = 0; i < idxv; i++) {
@@ -203,6 +235,20 @@ void set_variable_offset(char *name, char *scope, int offset)
 	}
 }
 
+/**
+ * @brief Marks an existing variable as an array.
+ *
+ * Locates the var_table entry whose name and scope both match the
+ * given arguments and sets its is_array flag. Scope matching follows
+ * the same rule as is_array_variable(): a NULL scope matches only
+ * entries stored with a NULL scope, while a non-NULL scope requires
+ * the stored scope to be non-NULL and equal. If no entry matches,
+ * the function returns silently without modifying the table; callers
+ * are expected to have registered the variable first.
+ *
+ * @param name Variable name to mark.
+ * @param _scope Scope string, or NULL for the file/global scope.
+ */
 void set_variable_array(char *name, char *scope)
 {
 	for (int i = 0; i < idxv; i++) {
@@ -217,6 +263,20 @@ void set_variable_array(char *name, char *scope)
 	}
 }
 
+/**
+ * @brief Reports whether a variable is declared as an array.
+ *
+ * Scans var_table for an entry whose name and scope both match the
+ * given arguments, and returns its is_array flag. A NULL scope
+ * matches only entries stored with a NULL scope (file/global scope);
+ * a non-NULL scope requires the stored scope to be non-NULL and
+ * equal. Returns 0 when no entry matches, which is indistinguishable
+ * from a matching entry whose is_array flag is clear.
+ *
+ * @param name Variable name to look up.
+ * @param _scope Scope string, or NULL for the file/global scope.
+ * @return int 1 if a matching entry exists and is an array, 0 otherwise.
+ */
 int is_array_variable(char *name, char *scope)
 {
 	for (int i = 0; i < idxv; i++) {
