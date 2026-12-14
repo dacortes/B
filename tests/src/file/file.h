@@ -14,7 +14,6 @@
 #ifndef FILE_H
 # define FILE_H
 
-#include <symbol_table.h>
 #include <errors.h>
 #include <unistd.h>
 
