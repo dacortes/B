@@ -29,19 +29,21 @@ SRC_DIR   = src
 OBJ_DIR   = .obj
 DEP_DIR   = .dep
 
-SUB_DIR_OBJ := $(OBJ_DIR)/errors $(OBJ_DIR)/file
-SUB_DIR_DEP := $(DEP_DIR)/errors $(DEP_DIR)/file
+SUB_DIR_OBJ := $(OBJ_DIR)/errors $(OBJ_DIR)/file $(OBJ_DIR)/cases
+SUB_DIR_DEP := $(DEP_DIR)/errors $(DEP_DIR)/file $(DEP_DIR)/cases
 
 ERROR_DIR = $(SRC_DIR)/errors
 FILE_DIR = $(SRC_DIR)/file
+CASES_DIR = $(SRC_DIR)/cases
 
-SOURCES = errors/errors.c file/file.c main.c
+SOURCES = errors/errors.c file/file.c cases/cases.c main.c
 
 OBJS = $(addprefix $(OBJ_DIR)/, $(SOURCES:.c=.o))
 DEPS = $(addprefix $(DEP_DIR)/, $(SOURCES:.c=.d))
 
 INCLUDES := $(addprefix -I, $(ERROR_DIR))
 INCLUDES += $(addprefix -I, $(FILE_DIR))
+INCLUDES += $(addprefix -I, $(CASES_DIR))
 
 ################################################################################
 #                               DEFAULT TARGET                                 #
@@ -92,6 +94,9 @@ $(NAME): $(OBJS)
 		exit 1; \
 	fi
 
+test: $(NAME) ## Build and run the test suite
+	@./$(NAME)
+
 ################################################################################
 #                               CLEANUP TARGETS                                #
 ################################################################################
@@ -124,4 +129,4 @@ re: fclean all ## Rebuild everything from mod1 (equivalent to fclean followed by
 ################################################################################
 #                               PHONY TARGETS                                  #
 ################################################################################
-.PHONY: all clean fclean help re
+.PHONY: all clean fclean help re test
