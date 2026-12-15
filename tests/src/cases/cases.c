@@ -100,7 +100,7 @@ static int run_one(const char *path, const char *compiler, const char *brt0,
 	int rc;
 
 	if (parse_meta(path, &expect_exit, &expect_compile_err) != 0) {
-		fprintf(stdout, "[FAIL] %s: invalid metadata\n", name);
+		fprintf(stdout, "%s %s: invalid metadata\n", STR_FAIL, name);
 		return 1;
 	}
 
@@ -110,16 +110,14 @@ static int run_one(const char *path, const char *compiler, const char *brt0,
 	rc = run_cmd(cmd);
 	if (expect_compile_err) {
 		if (rc != 0) {
-			printf("[PASS] %s\n", name);
+			printf("%s %s\n", STR_PASS, name);
 			return 0;
 		}
-		fprintf(stdout,
-			"[FAIL] %s: expected compile error, got exit 0\n",
-			name);
+		fprintf(stdout, "%s %s: expected compile error, got exit 0\n", STR_FAIL, name);
 		return 1;
 	}
 	if (rc != 0) {
-		fprintf(stdout, "[FAIL] %s: compiler exited %d\n", name, rc);
+		fprintf(stdout, "%s %s: compiler exited %d\n", STR_FAIL, name, rc);
 		return 1;
 	}
 
@@ -127,7 +125,7 @@ static int run_one(const char *path, const char *compiler, const char *brt0,
 		 "timeout 10s gcc -c -m32 -x assembler /tmp/btest.s -o /tmp/btest.o 2>/tmp/btest.gcc");
 	rc = run_cmd(cmd);
 	if (rc != 0) {
-		fprintf(stdout, "[FAIL] %s: assembler failed (%d)\n", name, rc);
+		fprintf(stdout, "%s %s: assembler failed (%d)\n", STR_FAIL, name, rc);
 		return 1;
 	}
 
@@ -136,18 +134,16 @@ static int run_one(const char *path, const char *compiler, const char *brt0,
 		 brt0);
 	rc = run_cmd(cmd);
 	if (rc != 0) {
-		fprintf(stdout, "[FAIL] %s: linker failed (%d)\n", name, rc);
+		fprintf(stdout, "%s %s: linker failed (%d)\n", STR_FAIL, name, rc);
 		return 1;
 	}
 
 	rc = run_cmd("timeout 10s /tmp/btest.bin > /tmp/btest.out 2>/tmp/btest.runerr");
 	if (rc != expect_exit) {
-		fprintf(stdout,
-			"[FAIL] %s: expected exit %d, got %d\n",
-			name, expect_exit, rc);
+		fprintf(stdout, "%s %s: expected exit %d, got %d\n", STR_FAIL, name, expect_exit, rc);
 		return 1;
 	}
-	printf("[PASS] %s\n", name);
+	printf("%s %s\n", STR_PASS, name);
 	return 0;
 }
 
