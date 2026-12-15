@@ -103,7 +103,10 @@ static int parse_char(const char *s, int *consumed)
 ">="			{ return GE; }
 "&&"			{ return AND; }
 "||"			{ return OR; }
-
+"<<"			{ return LSHIFT; }
+">>"			{ return RSHIFT; }
+"^"				{ return '^'; }
+"!"				{ return '!'; }
 "+"				{ return '+'; }
 "-"				{ return '-'; }
 "*"				{ return '*'; }

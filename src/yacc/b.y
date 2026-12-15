@@ -71,6 +71,7 @@ static void pop_loop_labels(void)
 %token AUTO EXTRN IF ELSE WHILE FOR BREAK CONTINUE RETURN
 %token EQ NE LE GE AND OR
 %token INC DEC
+%token LSHIFT RSHIFT
 
 %type <num> expression_opt
 
@@ -80,10 +81,16 @@ static void pop_loop_labels(void)
 %left '='
 %left OR
 %left AND
+%left '|'
+%left '^'
+%left '&'
 %left EQ NE
 %left '<' '>' LE GE
+%left LSHIFT RSHIFT
 %left '+' '-'
-%left '*' '/'
+%left '*' '/' '%'
+%right UMINUS
+%right '!'
 %right INC DEC
 
 %start program
@@ -700,6 +707,38 @@ additive_expression:
 		emit("\tsub ebx, eax\n");
 		emit("\tmov eax, ebx\n");
 	}
+		| additive_expression '&' { emit("\tpush eax\n"); } multiplicative_expression
+	{
+		LOG("additive_expression -> additive_expression '&' multiplicative_expression");
+		emit("\tpop ebx\n");
+		emit("\tand eax, ebx\n");
+	}
+	| additive_expression '|' { emit("\tpush eax\n"); } multiplicative_expression
+	{
+		LOG("additive_expression -> additive_expression '|' multiplicative_expression");
+		emit("\tpop ebx\n");
+		emit("\tor eax, ebx\n");
+	}
+	| additive_expression '^' { emit("\tpush eax\n"); } multiplicative_expression
+	{
+		LOG("additive_expression -> additive_expression '^' multiplicative_expression");
+		emit("\tpop ebx\n");
+		emit("\txor eax, ebx\n");
+	}
+	| additive_expression LSHIFT { emit("\tpush eax\n"); } multiplicative_expression
+	{
+		LOG("additive_expression -> additive_expression LSHIFT multiplicative_expression");
+		emit("\tmov ecx, eax\n");
+		emit("\tpop eax\n");
+		emit("\tshl eax, cl\n");
+	}
+	| additive_expression RSHIFT { emit("\tpush eax\n"); } multiplicative_expression
+	{
+		LOG("additive_expression -> additive_expression RSHIFT multiplicative_expression");
+		emit("\tmov ecx, eax\n");
+		emit("\tpop eax\n");
+		emit("\tshr eax, cl\n");
+	}
 	;
 
 multiplicative_expression:
@@ -717,13 +756,35 @@ multiplicative_expression:
 	{
 		LOG("multiplicative_expression -> multiplicative_expression '/' unary_expression");
 		emit("\tpop ebx\n");
+		emit("\txchg eax, ebx\n");
 		emit("\tmov edx, 0\n");
 		emit("\tidiv ebx\n");
+	}
+	| multiplicative_expression '%' { emit("\tpush eax\n"); } unary_expression
+	{
+		LOG("multiplicative_expression -> multiplicative_expression '%%' unary_expression");
+		emit("\tpop ebx\n");
+		emit("\txchg eax, ebx\n");
+		emit("\tmov edx, 0\n");
+		emit("\tidiv ebx\n");
+		emit("\tmov eax, edx\n");
 	}
 	;
 
 unary_expression:
-	primary_expression
+	'-' unary_expression %prec UMINUS
+	{
+		LOG("unary_expression -> '-' unary_expression (negación)");
+		emit("\tneg eax\n");
+	}
+	| '!' unary_expression %prec '!'
+	{
+		LOG("unary_expression -> '!' unary_expression");
+		emit("\tcmp eax, 0\n");
+		emit("\tsete al\n");
+		emit("\tmovzx eax, al\n");
+	}
+	| primary_expression
 	{
 		LOG("unary_expression -> primary_expression");
 	}

@@ -56,7 +56,6 @@ dkms.conf
 *.dwo
 
 # test file
-*.b
 *.s
 
 
