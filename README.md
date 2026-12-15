@@ -413,9 +413,3 @@ make test     # 57/57 cases must remain green
 ```
 
 before submitting any change. Keep the code style consistent with the Linux kernel (2-tab indentation, K&R braces, Doxygen-style doc comments in English).
-
----
-
-## 📜 License
-
-MIT — see [LICENSE](LICENSE) for details.
