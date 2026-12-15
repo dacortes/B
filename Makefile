@@ -61,6 +61,12 @@ INCLCUDES = $(INC_DIR)/symbol_table.h \
 CHECK_FILES = $(SRC_EXTRA) $(INCLCUDES) #$(LEX_SRC) $(YACC_SRC)
 REQUIRED_TOOLS = $(LEX) $(YACC) $(CC) perl
 
+TESTS_DIR := tests
+TESTS_BIN := $(TESTS_DIR)/tests-B
+
+################################################################################
+#                               DEFAULT TARGET                                 #
+################################################################################
 all: check_requirements $(BIN) ## Build the compiler
 
 check_requirements: ## Check if required tools (flex, bison, cc, perl) are installed
@@ -169,7 +175,7 @@ clean: ## Remove generated objects and gen files
 		printf "$(WARNING) Generated sources directory not found\n"; \
 	fi
 
-fclean: clean ## Remove binary too
+fclean: clean clean-test ## Remove binary too
 	@if [ -f "$(BIN)" ]; then \
 		$(RM) $(BIN); \
 		printf "$(SUCCESS) Binary $(BIN) removed\n"; \
@@ -179,6 +185,12 @@ fclean: clean ## Remove binary too
 
 re: fclean all ## Rebuild everything
 
+test: all $(TESTS_BIN) ### Build and run the test suite
+	@$(MAKE) --no-print-directory -C $(TESTS_DIR) test
+
+
+clean-test: ## Clean test artifacts
+	@$(MAKE) --no-print-directory -C $(TESTS_DIR) fclean
 ################################################################################
 #                              (make help)     		                           #
 ################################################################################
@@ -187,5 +199,5 @@ help: ## Show this help
 	@echo "$(INFO) Available targets:$(END)"
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "  $(LIGTH)%-20s$(END) %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-.PHONY: all check_requirements check clean fclean re help
+.PHONY: all check_requirements check clean fclean re help test clean-test
 .SILENT:
