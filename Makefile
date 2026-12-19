@@ -185,7 +185,7 @@ fclean: clean clean-test ## Remove binary too
 
 re: fclean all ## Rebuild everything
 
-test: all $(TESTS_BIN) ### Build and run the test suite
+test: all ### Build and run the test suite
 	@$(MAKE) --no-print-directory -C $(TESTS_DIR) test
 
 

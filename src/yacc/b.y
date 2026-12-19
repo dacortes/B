@@ -23,8 +23,177 @@ int		param_offset = 8;
 int		var_count = 0;
 int		arg_count = 0;
 
+#define CALL_STACK_DEPTH 256
+
+/* Preserve the outer argument count across nested calls. */
+static int arg_count_stack[CALL_STACK_DEPTH];
+static int call_depth;
+
 char	*current_function = NULL;
 char	*current_epilogue = NULL;
+
+enum compound_op {
+	COMPOUND_ADD,
+	COMPOUND_SUB,
+	COMPOUND_MUL,
+	COMPOUND_DIV,
+	COMPOUND_MOD,
+	COMPOUND_AND,
+	COMPOUND_OR,
+	COMPOUND_XOR,
+	COMPOUND_SHL,
+	COMPOUND_SHR
+};
+
+struct global_decl {
+	char *name;
+	int count;
+	int *values;
+	struct global_decl *next;
+};
+
+static struct global_decl *global_list;
+static struct global_decl *global_tail;
+static int *global_values;
+static int global_value_count;
+static int global_value_cap;
+
+/* Reset the initializer list collected for the next global declaration. */
+static void reset_global_values(void)
+{
+	free(global_values);
+	global_values = NULL;
+	global_value_count = 0;
+	global_value_cap = 0;
+}
+
+/* Append one value to the pending global initializer list. */
+static void add_global_value(int value)
+{
+	int cap;
+	int *values;
+
+	if (global_value_count < global_value_cap) {
+		global_values[global_value_count++] = value;
+		return;
+	}
+	cap = global_value_cap ? global_value_cap * 2 : 8;
+	values = realloc(global_values, cap * sizeof(*values));
+	if (!values) {
+		fprintf(stderr, "Error: memory allocation failed\n");
+		exit(1);
+	}
+	global_values = values;
+	global_value_cap = cap;
+	global_values[global_value_count++] = value;
+}
+
+/* Queue a parsed global for emission in the data section. */
+static void queue_global(char *name, int count, int *values)
+{
+	struct global_decl *decl = calloc(1, sizeof(*decl));
+
+	if (!decl || !values) {
+		fprintf(stderr, "Error: memory allocation failed\n");
+		exit(1);
+	}
+	decl->name = strdup(name);
+	decl->count = count;
+	decl->values = values;
+	if (!decl->name) {
+		fprintf(stderr, "Error: memory allocation failed\n");
+		exit(1);
+	}
+	if (global_tail)
+		global_tail->next = decl;
+	else
+		global_list = decl;
+	global_tail = decl;
+}
+
+/* Print queued globals before the text section and release their storage. */
+static void emit_globals(void)
+{
+	struct global_decl *decl = global_list;
+
+	if (!decl)
+		return;
+	fprintf(stdout, ".data\n");
+	while (decl) {
+		struct global_decl *next = decl->next;
+		int i;
+
+		fprintf(stdout, ".globl %s\n%s:\n\t.long ", decl->name,
+			decl->name);
+		for (i = 0; i < decl->count; i++)
+			fprintf(stdout, "%s%d", i ? ", " : "", decl->values[i]);
+		fprintf(stdout, "\n");
+		free(decl->name);
+		free(decl->values);
+		free(decl);
+		decl = next;
+	}
+	global_list = NULL;
+	global_tail = NULL;
+}
+
+/* Emit the operation and store for a compound assignment. */
+static void emit_compound_op(enum compound_op op)
+{
+	switch (op) {
+	case COMPOUND_ADD:
+		emit("\tmov ebx, DWORD PTR [edi]\n");
+		emit("\tadd eax, ebx\n");
+		break;
+	case COMPOUND_SUB:
+		emit("\tmov ebx, DWORD PTR [edi]\n");
+		emit("\tsub ebx, eax\n");
+		emit("\tmov eax, ebx\n");
+		break;
+	case COMPOUND_MUL:
+		emit("\tmov ebx, DWORD PTR [edi]\n");
+		emit("\timul eax, ebx\n");
+		break;
+	case COMPOUND_DIV:
+		emit("\tmov ebx, DWORD PTR [edi]\n");
+		emit("\txchg eax, ebx\n");
+		emit("\tmov edx, 0\n");
+		emit("\tidiv ebx\n");
+		break;
+	case COMPOUND_MOD:
+		emit("\tmov ebx, DWORD PTR [edi]\n");
+		emit("\txchg eax, ebx\n");
+		emit("\tmov edx, 0\n");
+		emit("\tidiv ebx\n");
+		emit("\tmov eax, edx\n");
+		break;
+	case COMPOUND_AND:
+		emit("\tmov ebx, DWORD PTR [edi]\n");
+		emit("\tand eax, ebx\n");
+		break;
+	case COMPOUND_OR:
+		emit("\tmov ebx, DWORD PTR [edi]\n");
+		emit("\tor eax, ebx\n");
+		break;
+	case COMPOUND_XOR:
+		emit("\tmov ebx, DWORD PTR [edi]\n");
+		emit("\txor eax, ebx\n");
+		break;
+	case COMPOUND_SHL:
+		emit("\tmov ebx, DWORD PTR [edi]\n");
+		emit("\tmov ecx, eax\n");
+		emit("\tmov eax, ebx\n");
+		emit("\tshl eax, cl\n");
+		break;
+	case COMPOUND_SHR:
+		emit("\tmov ebx, DWORD PTR [edi]\n");
+		emit("\tmov ecx, eax\n");
+		emit("\tmov eax, ebx\n");
+		emit("\tshr eax, cl\n");
+		break;
+	}
+	emit("\tmov DWORD PTR [edi], eax\n");
+}
 
 #define IF_LABEL_STACK_DEPTH 256
 #define LOOP_LABEL_STACK_DEPTH 256
@@ -65,20 +234,24 @@ static void pop_loop_labels(void)
 	char *str;
 }
 
-%token <str> IDENTIFIER STRING
+%token <str> IDENTIFIER STRING INDIRECT_CALL
 %token <num> NUMBER
 %destructor { free($$); } <str>
 %token AUTO EXTRN IF ELSE WHILE FOR BREAK CONTINUE RETURN
 %token EQ NE LE GE AND OR
 %token INC DEC
 %token LSHIFT RSHIFT
+%token ADD_ASSIGN SUB_ASSIGN MUL_ASSIGN DIV_ASSIGN MOD_ASSIGN
+%token AND_ASSIGN OR_ASSIGN XOR_ASSIGN SHL_ASSIGN SHR_ASSIGN
+%token OLD_ADD_ASSIGN OLD_SUB_ASSIGN OLD_MUL_ASSIGN OLD_DIV_ASSIGN OLD_MOD_ASSIGN
+%token OLD_AND_ASSIGN OLD_OR_ASSIGN OLD_XOR_ASSIGN OLD_SHL_ASSIGN OLD_SHR_ASSIGN
 
-%type <num> expression_opt
+%type <num> expression_opt compound_operator signed_number
 
 %nonassoc IFX
 %nonassoc ELSE
 
-%left '='
+%left '=' ADD_ASSIGN SUB_ASSIGN MUL_ASSIGN DIV_ASSIGN MOD_ASSIGN AND_ASSIGN OR_ASSIGN XOR_ASSIGN SHL_ASSIGN SHR_ASSIGN OLD_ADD_ASSIGN OLD_SUB_ASSIGN OLD_MUL_ASSIGN OLD_DIV_ASSIGN OLD_MOD_ASSIGN OLD_AND_ASSIGN OLD_OR_ASSIGN OLD_XOR_ASSIGN OLD_SHL_ASSIGN OLD_SHR_ASSIGN
 %left OR
 %left AND
 %left '|'
@@ -91,6 +264,7 @@ static void pop_loop_labels(void)
 %left '*' '/' '%'
 %right UMINUS
 %right '!'
+%right ADDR_OF DEREF
 %right INC DEC
 
 %start program
@@ -107,6 +281,7 @@ program:
 			YYERROR;
 		} else {
 			fprintf(stdout, ".intel_syntax noprefix\n");
+			emit_globals();
 			fprintf(stdout, ".text\n");
 			flush_output();
 			clear_buffer();
@@ -128,13 +303,13 @@ extern_def:
 extern_list:
 	IDENTIFIER
 	{
-		if (addVariable($1, NULL) == ERROR)
+		if (!variableExists($1, NULL) && addVariable($1, NULL) == ERROR)
 			YYERROR;
 		emit("\t.extern %s\n", $1);
 	}
 	| extern_list ',' IDENTIFIER
 	{
-		if (addVariable($3, NULL) == ERROR)
+		if (!variableExists($3, NULL) && addVariable($3, NULL) == ERROR)
 			YYERROR;
 		emit("\t.extern %s\n", $3);
 	}
@@ -145,9 +320,68 @@ function_list:
 	{
 		LOG("function_list -> function_def");
 	}
+	| global_decl
+	{
+		LOG("function_list -> global_decl");
+	}
 	| function_list function_def
 	{
 		LOG("function_list -> function_list function_def");
+	}
+	| function_list global_decl
+	{
+		LOG("function_list -> function_list global_decl");
+	}
+	;
+
+global_decl:
+	IDENTIFIER signed_number ';'
+	{
+		int *values;
+
+		LOG("global_decl -> IDENTIFIER signed_number ';'");
+		if (addVariable($1, NULL) == ERROR)
+			YYERROR;
+		values = malloc(sizeof(*values));
+		if (!values) {
+			fprintf(stderr, "Error: memory allocation failed\n");
+			exit(1);
+		}
+		values[0] = $2;
+		queue_global($1, 1, values);
+	}
+	| IDENTIFIER '[' NUMBER ']' { reset_global_values(); } number_list ';'
+	{
+		LOG("global_decl -> IDENTIFIER '[' NUMBER ']' number_list ';'");
+		if (addVariable($1, NULL) == ERROR)
+			YYERROR;
+		set_variable_array($1, NULL);
+		queue_global($1, global_value_count, global_values);
+		global_values = NULL;
+		global_value_count = 0;
+		global_value_cap = 0;
+	}
+	;
+
+number_list:
+	signed_number
+	{
+		add_global_value($1);
+	}
+	| number_list ',' signed_number
+	{
+		add_global_value($3);
+	}
+	;
+
+signed_number:
+	NUMBER
+	{
+		$$ = $1;
+	}
+	| '-' NUMBER
+	{
+		$$ = -$2;
 	}
 	;
 
@@ -236,20 +470,24 @@ parameter_list:
 	;
 
 block:
-	'{' declaration_list statement_list '}'
+	'{' block_item_list '}'
 	{
-		LOG("block -> { declaration_list statement_list }");
+		LOG("block -> { block_item_list }");
 	}
 	;
 
-declaration_list:
+block_item_list:
 	%empty
 	{
-		LOG("declaration_list -> empty");
+		LOG("block_item_list -> empty");
 	}
-	| declaration_list declaration
+	| block_item_list declaration
 	{
-		LOG("declaration_list -> declaration_list declaration");
+		LOG("block_item_list -> block_item_list declaration");
+	}
+	| block_item_list statement
+	{
+		LOG("block_item_list -> block_item_list statement");
 	}
 	;
 
@@ -333,17 +571,6 @@ identifier_list:
 		}
 		set_variable_offset($3, current_function, local_offset);
 		set_variable_array($3, current_function);
-	}
-	;
-
-statement_list:
-	%empty
-	{
-		LOG("statement_list -> empty");
-	}
-	| statement_list statement
-	{
-		LOG("statement_list -> statement_list statement");
 	}
 	;
 
@@ -562,22 +789,29 @@ lvalue:
 		LOG("lvalue -> IDENTIFIER (ID: %s)", $1);
 		int offset = get_variable_offset($1, current_function);
 		if (offset == -1) {
-			fprintf(stderr, "Error: Variable '%s' not declared\n", $1);
-			YYERROR;
+			if (!variableExists($1, NULL)) {
+				fprintf(stderr, "Error: Variable '%s' not declared\n", $1);
+				YYERROR;
+			}
+			emit("\tlea eax, %s\n", $1);
+		} else {
+			emit("\tlea eax, [ebp%+d]\n", offset);
 		}
-		emit("\tlea eax, [ebp%+d]\n", offset);
 	}
 	| IDENTIFIER '[' expression ']'
 	{
 		LOG("lvalue -> IDENTIFIER '[' expression ']' (ID: %s)", $1);
 		int offset = get_variable_offset($1, current_function);
 		if (offset == -1) {
-			fprintf(stderr, "Error: Array '%s' not declared\n", $1);
-			YYERROR;
+			if (!variableExists($1, NULL)) {
+				fprintf(stderr, "Error: Array '%s' not declared\n", $1);
+				YYERROR;
+			}
+			emit("\tlea ebx, %s\n", $1);
+		} else {
+			emit("\tmov ebx, DWORD PTR [ebp%+d]\n", offset);
 		}
-		emit("\tmov ebx, DWORD PTR [ebp%+d]\n", offset);
-		if (is_array_variable($1, current_function))
-			emit("\tshl eax, 2\n");
+		emit("\tshl eax, 2\n");
 		emit("\tadd ebx, eax\n");
 		emit("\tmov eax, ebx\n");
 	}
@@ -588,11 +822,65 @@ assignment_expression:
 	{
 		LOG("assignment_expression -> logical_or_expression");
 	}
-	| lvalue '=' { emit("\tmov edi, eax\n"); } assignment_expression
+	| lvalue '=' {
+		emit("\tmov edi, eax\n");
+		emit("\tpush edi\n");
+	} assignment_expression
 	{
 		LOG("assignment_expression -> lvalue '=' assignment_expression");
+		emit("\tpop edi\n");
 		emit("\tmov DWORD PTR [edi], eax\n");
 	}
+	| lvalue compound_operator {
+		emit("\tmov edi, eax\n");
+		emit("\tpush edi\n");
+	} assignment_expression
+	{
+		LOG("assignment_expression -> lvalue compound_operator assignment_expression");
+		emit("\tpop edi\n");
+		emit_compound_op($2);
+	}
+	| indexed_primary '=' {
+		emit("\tmov edi, eax\n");
+		emit("\tpush edi\n");
+	} assignment_expression
+	{
+		LOG("assignment_expression -> indexed_primary '=' assignment_expression");
+		emit("\tpop edi\n");
+		emit("\tmov DWORD PTR [edi], eax\n");
+	}
+	| indexed_primary compound_operator {
+		emit("\tmov edi, eax\n");
+		emit("\tpush edi\n");
+	} assignment_expression
+	{
+		LOG("assignment_expression -> indexed_primary compound_operator assignment_expression");
+		emit("\tpop edi\n");
+		emit_compound_op($2);
+	}
+	;
+
+compound_operator:
+	ADD_ASSIGN { $$ = COMPOUND_ADD; }
+	| OLD_ADD_ASSIGN { $$ = COMPOUND_ADD; }
+	| SUB_ASSIGN { $$ = COMPOUND_SUB; }
+	| OLD_SUB_ASSIGN { $$ = COMPOUND_SUB; }
+	| MUL_ASSIGN { $$ = COMPOUND_MUL; }
+	| OLD_MUL_ASSIGN { $$ = COMPOUND_MUL; }
+	| DIV_ASSIGN { $$ = COMPOUND_DIV; }
+	| OLD_DIV_ASSIGN { $$ = COMPOUND_DIV; }
+	| MOD_ASSIGN { $$ = COMPOUND_MOD; }
+	| OLD_MOD_ASSIGN { $$ = COMPOUND_MOD; }
+	| AND_ASSIGN { $$ = COMPOUND_AND; }
+	| OLD_AND_ASSIGN { $$ = COMPOUND_AND; }
+	| OR_ASSIGN { $$ = COMPOUND_OR; }
+	| OLD_OR_ASSIGN { $$ = COMPOUND_OR; }
+	| XOR_ASSIGN { $$ = COMPOUND_XOR; }
+	| OLD_XOR_ASSIGN { $$ = COMPOUND_XOR; }
+	| SHL_ASSIGN { $$ = COMPOUND_SHL; }
+	| OLD_SHL_ASSIGN { $$ = COMPOUND_SHL; }
+	| SHR_ASSIGN { $$ = COMPOUND_SHR; }
+	| OLD_SHR_ASSIGN { $$ = COMPOUND_SHR; }
 	;
 
 logical_or_expression:
@@ -784,6 +1072,16 @@ unary_expression:
 		emit("\tsete al\n");
 		emit("\tmovzx eax, al\n");
 	}
+	| '&' lvalue %prec ADDR_OF
+	{
+		LOG("unary_expression -> '&' lvalue");
+		/* The lvalue rule already leaves the address in EAX. */
+	}
+	| '*' unary_expression %prec DEREF
+	{
+		LOG("unary_expression -> '*' unary_expression");
+		emit("\tmov eax, DWORD PTR [eax]\n");
+	}
 	| primary_expression
 	{
 		LOG("unary_expression -> primary_expression");
@@ -836,9 +1134,10 @@ primary_expression:
 		int offset = get_variable_offset($1, current_function);
 		if (offset == -1) {
 			if (variableExists($1, NULL)) {
-				/* Load extern/global symbol value through its address. */
+				/* Global arrays are already addresses. */
 				emit("\tlea eax, %s\n", $1);
-				emit("\tmov eax, [eax]\n");
+				if (!is_array_variable($1, NULL))
+					emit("\tmov eax, [eax]\n");
 			} else if (functionExists($1)) {
 				/* Load function address as a value. */
 				emit("\tlea eax, %s\n", $1);
@@ -867,21 +1166,35 @@ primary_expression:
 	{
 		LOG("primary_expression -> '(' expression ')'");
 	}
-	| '(' '*' IDENTIFIER ')' '('
+	| indexed_primary
 	{
-		int offset = get_variable_offset($3, current_function);
+		LOG("primary_expression -> indexed_primary");
+		emit("\tmov eax, DWORD PTR [eax]\n");
+	}
+	| INDIRECT_CALL '('
+	{
+		int offset = get_variable_offset($1, current_function);
+
+		if (call_depth >= CALL_STACK_DEPTH) {
+			yyerror("call nesting too deep");
+			YYERROR;
+		}
+		arg_count_stack[call_depth++] = arg_count;
+		arg_count = 0;
 		/* Load function pointer value for indirect call. */
 		if (offset != -1)
 			emit("\tmov eax, DWORD PTR [ebp%+d]\n", offset);
-		else if (variableExists($3, NULL))
-			emit("\tlea eax, %s\n\tmov eax, [eax]\n", $3);
+		else if (variableExists($1, NULL))
+			emit("\tlea eax, %s\n\tmov eax, [eax]\n", $1);
 		else
-			emit("\tlea eax, %s\n", $3);
+			emit("\tlea eax, %s\n", $1);
 		emit("\tpush eax\n");
+		free($1);
 	}
 	argument_list ')'
 	{
 		int i;
+
 		/* Call through function pointer expression. */
 		for (i = 0; i < arg_count / 2; i++) {
 			emit("\tmov ebx, DWORD PTR [esp+%d]\n", i * 4);
@@ -893,24 +1206,35 @@ primary_expression:
 		emit("\tmov eax, DWORD PTR [eax]\n");
 		emit("\tcall eax\n");
 		emit("\tadd esp, %d\n", (arg_count + 1) * 4);
+		arg_count = arg_count_stack[--call_depth];
 	}
 	| IDENTIFIER '[' expression ']'
 	{
 		LOG("primary_expression -> IDENTIFIER '[' expression ']' (ID: %s)", $1);
 		int offset = get_variable_offset($1, current_function);
 		if (offset == -1) {
-			fprintf(stderr, "Error: Array '%s' not declared\n", $1);
-			YYERROR;
+			if (!variableExists($1, NULL)) {
+				fprintf(stderr, "Error: Array '%s' not declared\n", $1);
+				YYERROR;
+			}
+			emit("\tlea ebx, %s\n", $1);
+		} else {
+			emit("\tmov ebx, DWORD PTR [ebp%+d]\n", offset);
 		}
-		emit("\tmov ebx, DWORD PTR [ebp%+d]\n", offset);
-		if (is_array_variable($1, current_function))
-			emit("\tshl eax, 2\n");
+		emit("\tshl eax, 2\n");
 		emit("\tadd ebx, eax\n");
 		emit("\tmov eax, DWORD PTR [ebx]\n");
 	}
 	| IDENTIFIER '('
 	{
 		int offset = get_variable_offset($1, current_function);
+
+		if (call_depth >= CALL_STACK_DEPTH) {
+			yyerror("call nesting too deep");
+			YYERROR;
+		}
+		arg_count_stack[call_depth++] = arg_count;
+		arg_count = 0;
 		/* Push callee descriptor address before arguments. */
 		if (offset != -1)
 			emit("\tmov eax, DWORD PTR [ebp%+d]\n", offset);
@@ -933,6 +1257,17 @@ primary_expression:
 		emit("\tmov eax, DWORD PTR [eax]\n");
 		emit("\tcall eax\n");
 		emit("\tadd esp, %d\n", (arg_count + 1) * 4);
+		arg_count = arg_count_stack[--call_depth];
+	}
+	;
+
+indexed_primary:
+	'(' expression ')' '[' { emit("\tmov ebx, eax\n"); } expression ']'
+	{
+		LOG("indexed_primary -> '(' expression ')' '[' expression ']'");
+		emit("\tshl eax, 2\n");
+		emit("\tadd ebx, eax\n");
+		emit("\tmov eax, ebx\n");
 	}
 	;
 

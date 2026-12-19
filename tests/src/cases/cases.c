@@ -28,21 +28,55 @@ static int cmp_name(const void *a, const void *b)
 }
 
 /**
+ * decode_stdout - copy a quoted expectation and expand simple escapes
+ * @src: first character after the opening quote
+ * @len: number of bytes up to the closing quote
+ *
+ * Return: allocated decoded string, or NULL on allocation failure
+ */
+static char *decode_stdout(const char *src, size_t len)
+{
+	char *dst = malloc(len + 1);
+	size_t i;
+	size_t j = 0;
+
+	if (!dst)
+		return NULL;
+	for (i = 0; i < len; i++) {
+		if (src[i] == '\\' && i + 1 < len) {
+			i++;
+			if (src[i] == 'n')
+				dst[j++] = '\n';
+			else if (src[i] == 't')
+				dst[j++] = '\t';
+			else
+				dst[j++] = src[i];
+		} else {
+			dst[j++] = src[i];
+		}
+	}
+	dst[j] = '\0';
+	return dst;
+}
+
+/**
  * parse_meta - parse expected exit or compile error from a .b file
  * @path: path to the .b file
  * @expect_exit: output expected exit code
  * @expect_compile_err: output flag for expected compile error
+ * @expect_stdout: output allocated expected stdout, or NULL
  *
  * Return: 0 on success, -1 on parse failure
  */
 static int parse_meta(const char *path, int *expect_exit,
-		      int *expect_compile_err)
+		      int *expect_compile_err, char **expect_stdout)
 {
 	FILE *fp;
-	char line[256];
+	char line[1024];
 
 	*expect_exit = 0;
 	*expect_compile_err = 0;
+	*expect_stdout = NULL;
 	fp = fopen(path, "r");
 	if (!fp)
 		return -1;
@@ -61,6 +95,20 @@ static int parse_meta(const char *path, int *expect_exit,
 		if (!p)
 			return -1;
 		*expect_exit = atoi(p + strlen("expected_exit="));
+	}
+	{
+		char *p = strstr(line, "expected_stdout=\"");
+		char *end;
+
+		if (!p)
+			return 0;
+		p += strlen("expected_stdout=\"");
+		end = strchr(p, '"');
+		if (!end)
+			return -1;
+		*expect_stdout = decode_stdout(p, end - p);
+		if (!*expect_stdout)
+			return -1;
 	}
 	return 0;
 }
@@ -96,10 +144,13 @@ static int run_one(const char *path, const char *compiler, const char *brt0,
 {
 	int expect_exit = 0;
 	int expect_compile_err = 0;
+	char *expect_stdout = NULL;
 	char cmd[CMD_BUF];
 	int rc;
+	int failed = 1;
 
-	if (parse_meta(path, &expect_exit, &expect_compile_err) != 0) {
+	if (parse_meta(path, &expect_exit, &expect_compile_err,
+		       &expect_stdout) != 0) {
 		fprintf(stdout, "%s %s: invalid metadata\n", STR_FAIL, name);
 		return 1;
 	}
@@ -111,14 +162,15 @@ static int run_one(const char *path, const char *compiler, const char *brt0,
 	if (expect_compile_err) {
 		if (rc != 0) {
 			printf("%s %s\n", STR_PASS, name);
-			return 0;
+			failed = 0;
+		} else {
+			fprintf(stdout, "%s %s: expected compile error, got exit 0\n", STR_FAIL, name);
 		}
-		fprintf(stdout, "%s %s: expected compile error, got exit 0\n", STR_FAIL, name);
-		return 1;
+		goto out;
 	}
 	if (rc != 0) {
 		fprintf(stdout, "%s %s: compiler exited %d\n", STR_FAIL, name, rc);
-		return 1;
+		goto out;
 	}
 
 	snprintf(cmd, sizeof(cmd),
@@ -126,7 +178,7 @@ static int run_one(const char *path, const char *compiler, const char *brt0,
 	rc = run_cmd(cmd);
 	if (rc != 0) {
 		fprintf(stdout, "%s %s: assembler failed (%d)\n", STR_FAIL, name, rc);
-		return 1;
+		goto out;
 	}
 
 	snprintf(cmd, sizeof(cmd),
@@ -135,16 +187,34 @@ static int run_one(const char *path, const char *compiler, const char *brt0,
 	rc = run_cmd(cmd);
 	if (rc != 0) {
 		fprintf(stdout, "%s %s: linker failed (%d)\n", STR_FAIL, name, rc);
-		return 1;
+		goto out;
 	}
 
 	rc = run_cmd("timeout 10s /tmp/btest.bin > /tmp/btest.out 2>/tmp/btest.runerr");
 	if (rc != expect_exit) {
 		fprintf(stdout, "%s %s: expected exit %d, got %d\n", STR_FAIL, name, expect_exit, rc);
-		return 1;
+		goto out;
+	}
+	if (expect_stdout) {
+		FILE *fp = fopen("/tmp/btest.out", "rb");
+		char output[4096];
+		size_t len = 0;
+
+		if (fp) {
+			len = fread(output, 1, sizeof(output) - 1, fp);
+			fclose(fp);
+		}
+		output[len] = '\0';
+		if (strcmp(output, expect_stdout) != 0) {
+			fprintf(stdout, "%s %s: stdout mismatch\n", STR_FAIL, name);
+			goto out;
+		}
 	}
 	printf("%s %s\n", STR_PASS, name);
-	return 0;
+	failed = 0;
+out:
+	free(expect_stdout);
+	return failed;
 }
 
 int run_b_cases(const char *dir, const char *compiler, const char *brt0)

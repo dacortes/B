@@ -35,10 +35,12 @@
  * struct b_test_case - descriptor for a B source test case
  * @name: display name
  * @path: path to the .b source file
+ * @expected_stdout: expected stdout payload, or NULL when unchecked
  */
 struct b_test_case {
 	const char *name;
 	const char *path;
+	const char *expected_stdout;
 };
 
 /**

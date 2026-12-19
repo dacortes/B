@@ -73,8 +73,30 @@ static int parse_char(const char *s, int *consumed)
 "++"			{ return INC; }
 "--"			{ return DEC; }
 
+"+="			{ return ADD_ASSIGN; }
+"-="			{ return SUB_ASSIGN; }
+"*="			{ return MUL_ASSIGN; }
+"/="			{ return DIV_ASSIGN; }
+"%="			{ return MOD_ASSIGN; }
+"&="			{ return AND_ASSIGN; }
+"|="			{ return OR_ASSIGN; }
+"^="			{ return XOR_ASSIGN; }
+"<<="			{ return SHL_ASSIGN; }
+">>="			{ return SHR_ASSIGN; }
+	/* Keep "= &x" and "= *x" available as plain assignments. */
+"=+"/[ \t\n0-9]	{ return OLD_ADD_ASSIGN; }
+"=-"/[ \t\n0-9]	{ return OLD_SUB_ASSIGN; }
+"=*"/[ \t\n0-9]	{ return OLD_MUL_ASSIGN; }
+"=/"/[ \t\n0-9]	{ return OLD_DIV_ASSIGN; }
+"=%"/[ \t\n0-9]	{ return OLD_MOD_ASSIGN; }
+"=&"/[ \t\n0-9]	{ return OLD_AND_ASSIGN; }
+"=|"/[ \t\n0-9]	{ return OLD_OR_ASSIGN; }
+"=^"/[ \t\n0-9]	{ return OLD_XOR_ASSIGN; }
+"=<<"/[ \t\n0-9]	{ return OLD_SHL_ASSIGN; }
+"=>>"/[ \t\n0-9]	{ return OLD_SHR_ASSIGN; }
+
 [0-9]+ {
-	yylval.num = atoi(yytext);
+	yylval.num = (int)strtoul(yytext, NULL, 10);
 	return NUMBER;
 }
 
@@ -86,6 +108,13 @@ static int parse_char(const char *s, int *consumed)
 \"([^\\\"]|\\.)*\" {
 	yylval.str = strdup(yytext);
 	return STRING;
+}
+
+	/* Match an indirect call prefix only when a call follows it. */
+"(*"[a-zA-Z_][a-zA-Z0-9_]*")"/"(" {
+	yylval.str = strdup(yytext + 2);
+	yylval.str[strlen(yylval.str) - 1] = '\0';
+	return INDIRECT_CALL;
 }
 
 \'([^\\\']|\\.)+\' {
